@@ -1,0 +1,23 @@
+{
+  "name": "newapi-dashboard-server",
+  "version": "1.0.0",
+  "description": "new-api 可视化监控看板后端：反向代理 + 自定义接口",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@fastify/cors": "^9.0.1",
+    "@fastify/static": "^7.0.4",
+    "dotenv": "^16.4.5",
+    "fastify": "^4.28.1"
+  },
+  "devDependencies": {
+    "pino-pretty": "^11.2.2"
+  }
+}

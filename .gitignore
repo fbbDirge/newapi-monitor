@@ -1,0 +1,28 @@
+# 依赖
+node_modules/
+
+# 构建产物
+web/dist/
+
+# 环境与运行时配置
+.env
+.env.*
+!.env.example
+server/.env
+server/.env.*
+!server/.env.example
+data/
+server/data/
+
+# 本地工具与临时素材
+.claude/
+/*.png
+/*.jpg
+/*.jpeg
+/*.webp
+
+# 日志
+*.log
+
+# 系统
+.DS_Store

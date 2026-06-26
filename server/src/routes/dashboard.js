@@ -1,0 +1,61 @@
+import { getNewApiConfig, config } from '../config.js'
+import { mockResponse } from '../mock.js'
+
+/**
+ * 自定义聚合接口（前缀 /app-api）。把需要后端并发/合并的逻辑放这里，
+ * 避免前端发起大量串行请求。第一期提供：多用户用量汇总。
+ */
+export default async function dashboardRoutes(fastify) {
+  // 服务端调用 new-api（透传同款鉴权），返回解析后的 JSON。
+  async function callNewApi(pathWithQuery) {
+    if (config.mock) {
+      const m = mockResponse('GET', pathWithQuery)
+      return m ?? { success: false, message: 'mock 未覆盖' }
+    }
+    const { baseUrl, token, userId } = getNewApiConfig()
+    if (!baseUrl) throw new Error('未配置 new-api 地址')
+    const res = await fetch(`${baseUrl}${pathWithQuery}`, {
+      headers: { authorization: `Bearer ${token}`, 'new-api-user': String(userId) },
+    })
+    return res.json()
+  }
+
+  // 看板汇总：一次性返回 KPI(stat) + 按天数据 + 按用户聚合，减少前端往返。
+  // 注意：new-api 的 /api/data 不带时间范围会返回空，这里兜底默认近 7 天。
+  fastify.get('/app-api/dashboard/summary', async (request, reply) => {
+    const q = request.query || {}
+    const now = Math.floor(Date.now() / 1000)
+    const end = Number(q.end_timestamp) || now
+    const start = Number(q.start_timestamp) || now - 7 * 86400
+
+    // stat 支持 username/model 维度筛选
+    const statParams = new URLSearchParams({ start_timestamp: start, end_timestamp: end })
+    if (q.username) statParams.set('username', q.username)
+    if (q.model_name) statParams.set('model_name', q.model_name)
+
+    // /api/data 按天×模型聚合（可带 username）
+    const dataParams = new URLSearchParams({ start_timestamp: start, end_timestamp: end })
+    if (q.username) dataParams.set('username', q.username)
+
+    // /api/data/users 按用户聚合（仅时间范围）
+    const userParams = new URLSearchParams({ start_timestamp: start, end_timestamp: end })
+
+    try {
+      const [stat, daily, byUser] = await Promise.all([
+        callNewApi(`/api/log/stat?${statParams}`),
+        callNewApi(`/api/data/?${dataParams}`),
+        callNewApi(`/api/data/users?${userParams}`),
+      ])
+      return {
+        success: true,
+        data: {
+          stat: stat?.data ?? null,
+          daily: daily?.data ?? [],
+          byUser: byUser?.data ?? [],
+        },
+      }
+    } catch (err) {
+      return reply.code(502).send({ success: false, message: err.message })
+    }
+  })
+}

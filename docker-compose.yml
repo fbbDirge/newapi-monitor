@@ -1,0 +1,23 @@
+services:
+  newapi-dashboard:
+    build: .
+    image: newapi-dashboard:latest
+    container_name: newapi-dashboard
+    restart: unless-stopped
+    ports:
+      - "8080:3000"
+    environment:
+      # 你的 new-api 访问地址（容器内访问，注意内网/docker 网络可达性）
+      NEWAPI_BASE_URL: ${NEWAPI_BASE_URL:-}
+      # 系统访问令牌（new-api 个人设置→安全设置→系统访问令牌）
+      NEWAPI_TOKEN: ${NEWAPI_TOKEN:-}
+      # 管理员用户 ID
+      NEWAPI_USER_ID: ${NEWAPI_USER_ID:-}
+      # 无真实 new-api 时设为 1 走样例数据
+      MOCK: ${MOCK:-0}
+      PORT: 3000
+      NODE_ENV: production
+      DATA_DIR: /app/data
+    volumes:
+      # 持久化「设置」页保存的运行时连接配置
+      - ./data:/app/data

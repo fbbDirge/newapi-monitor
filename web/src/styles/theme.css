@@ -1,0 +1,114 @@
+/* 主题变量：绿色系 BI 大屏风格（亮色）+ 暖色暗色。
+   所有组件只引用变量，不写死颜色，切换 data-theme 即可换肤。 */
+
+:root,
+[data-theme='light'] {
+  --bg-primary: #f4f7f5;
+  --bg-secondary: #ffffff;
+  --bg-tertiary: #eef2ef;
+  --bg-quinary: #f7faf8;
+  --bg-hover: #eef4f0;
+  --bg-error-light: rgba(220, 73, 73, 0.08);
+
+  --floating-surface: #ffffff;
+  --floating-border: #dde5e0;
+  --floating-shadow: 0 12px 30px rgba(16, 70, 50, 0.12);
+
+  --text-primary: #1a2b24;
+  --text-secondary: #5b6b63;
+  --text-tertiary: #97a39c;
+  --text-quaternary: #bcc5bf;
+
+  --border-color: #e4eae6;
+  --border-primary: #d4ddd7;
+  --border-hover: #b9c8c0;
+
+  --primary-color: #16a34a;
+  --primary-hover: #15903f;
+  --primary-active: #137a36;
+  --primary-contrast: #ffffff;
+  --primary-soft: rgba(22, 163, 74, 0.12);
+
+  --success-color: #16a34a;
+  --warning-color: #e0820c;
+  --error-color: #dc4949;
+  --danger-color: #dc4949;
+  --quota-medium-color: #e0a90c;
+  --info-color: #0ea5e9;
+
+  --success-badge-bg: #d1fae5;
+  --success-badge-text: #065f46;
+  --success-badge-border: #6ee7b7;
+  --failure-badge-bg: rgba(220, 73, 73, 0.12);
+  --failure-badge-text: #a82f2f;
+  --failure-badge-border: rgba(220, 73, 73, 0.3);
+  --count-badge-bg: rgba(22, 163, 74, 0.14);
+  --count-badge-text: var(--primary-active);
+
+  --shadow: 0 1px 3px 0 rgb(16 70 50 / 0.06);
+  --shadow-lg: 0 10px 24px -6px rgb(16 70 50 / 0.12);
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 14px;
+  --header-height: 64px;
+  --sidebar-panel-width: 240px;
+  --sidebar-collapsed-width: 68px;
+
+  --glass-bg: color-mix(in srgb, var(--bg-secondary) 86%, transparent);
+  --glass-blur: 12px;
+
+  --chart-grid: rgba(0, 0, 0, 0.06);
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --bg-primary: #1d1b18;
+  --bg-secondary: #151412;
+  --bg-tertiary: #26241f;
+  --bg-quinary: #211f1b;
+  --bg-hover: #2c2a24;
+  --bg-error-light: rgba(198, 87, 70, 0.16);
+
+  --floating-surface: #232019;
+  --floating-border: #3a3530;
+  --floating-shadow: 0 12px 26px rgba(0, 0, 0, 0.5);
+
+  --text-primary: #f6f4f1;
+  --text-secondary: #c9c3bb;
+  --text-tertiary: #8d877e;
+  --text-quaternary: #6b655d;
+
+  --border-color: #3a3530;
+  --border-primary: #4a453f;
+  --border-hover: #564f48;
+
+  --primary-color: #a8a39c;
+  --primary-hover: #b8b3ac;
+  --primary-active: #c5c0b9;
+  --primary-contrast: #1d1b18;
+  --primary-soft: rgba(168, 163, 156, 0.16);
+
+  --success-color: #34d399;
+  --warning-color: #e07a5f;
+  --error-color: #e07a5f;
+  --danger-color: #e07a5f;
+  --quota-medium-color: #e0aa14;
+  --info-color: #a8a39c;
+
+  --success-badge-bg: rgba(52, 211, 153, 0.16);
+  --success-badge-text: #6ee7b7;
+  --success-badge-border: rgba(52, 211, 153, 0.35);
+  --failure-badge-bg: rgba(224, 122, 95, 0.18);
+  --failure-badge-text: #f0a78f;
+  --failure-badge-border: rgba(224, 122, 95, 0.4);
+  --count-badge-bg: rgba(168, 163, 156, 0.2);
+  --count-badge-text: var(--primary-active);
+
+  --shadow: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+  --shadow-lg: 0 10px 18px -3px rgb(0 0 0 / 0.45);
+
+  --glass-bg: color-mix(in srgb, var(--bg-primary) 82%, transparent);
+  --chart-grid: rgba(255, 255, 255, 0.07);
+  color-scheme: dark;
+}
