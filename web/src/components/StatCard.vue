@@ -4,6 +4,7 @@ import AppIcon from './AppIcon.vue'
 defineProps({
   label: String,
   value: [String, Number],
+  unit: String,
   sub: String,
   badge: String, // 右上角小标签，如「最近7天」
   icon: String,
@@ -21,7 +22,8 @@ defineProps({
     </div>
     <div class="value">
       <AppIcon v-if="icon" :name="icon" :size="18" class="ico" />
-      <span>{{ value }}</span>
+      <span class="value-main">{{ value }}</span>
+      <span v-if="unit" class="value-unit">{{ unit }}</span>
     </div>
     <div v-if="sub" class="sub">{{ sub }}</div>
   </div>
@@ -64,6 +66,7 @@ defineProps({
   border-radius: 999px;
 }
 .value {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -75,6 +78,21 @@ defineProps({
 }
 .value .ico {
   flex-shrink: 0;
+}
+.value-main {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.value-unit {
+  flex-shrink: 0;
+  align-self: flex-end;
+  margin-bottom: 2px;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
 }
 .sub {
   font-size: 12px;

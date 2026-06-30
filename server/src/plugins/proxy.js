@@ -21,7 +21,8 @@ export default async function proxyPlugin(fastify) {
       return reply.code(404).send({ success: false, message: `mock 未覆盖该接口: ${upstreamPath}` })
     }
 
-    const { baseUrl, token, userId } = getNewApiConfig()
+    const cfg = getNewApiConfig()
+    const { baseUrl, token, userId, accessMode, username } = cfg
     if (!baseUrl) {
       return reply.code(503).send({
         success: false,
@@ -29,7 +30,37 @@ export default async function proxyPlugin(fastify) {
       })
     }
 
-    const target = `${baseUrl}${upstreamPath}`
+    const url = new URL(upstreamPath, 'http://newapi.local')
+    if (
+      url.pathname === '/api/user/token' ||
+      url.pathname === '/api/token/batch/keys' ||
+      /^\/api\/token\/\d+\/key$/.test(url.pathname)
+    ) {
+      return reply.code(403).send({ success: false, message: '该令牌相关接口不会通过监控面板代理访问' })
+    }
+    if (accessMode === 'personal') {
+      if (!username) {
+        return reply.code(401).send({ success: false, message: '个人模式缺少当前用户信息，请重新登录' })
+      }
+      if (url.pathname === '/api/user/' || url.pathname === '/api/user/search' || /^\/api\/user\/\d+$/.test(url.pathname)) {
+        return reply.code(403).send({ success: false, message: '个人模式不允许访问用户管理接口' })
+      }
+      if (url.pathname === '/api/data/users') {
+        return reply.code(403).send({ success: false, message: '个人模式不允许访问全用户聚合接口' })
+      }
+      if (url.pathname === '/api/log/' || url.pathname === '/api/log') {
+        url.pathname = '/api/log/self'
+        url.searchParams.delete('username')
+      } else if (url.pathname === '/api/log/stat') {
+        url.pathname = '/api/log/self/stat'
+        url.searchParams.delete('username')
+      } else if (url.pathname === '/api/data/' || url.pathname === '/api/data') {
+        url.pathname = '/api/data/self'
+        url.searchParams.delete('username')
+      }
+    }
+
+    const target = `${baseUrl}${url.pathname}${url.search}`
 
     // 透传原始请求头，但剥离 hop-by-hop 与 host，再覆盖鉴权头。
     const headers = {}

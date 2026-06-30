@@ -31,22 +31,35 @@ function trimTrailingSlash(url) {
   return typeof url === 'string' ? url.replace(/\/+$/, '') : url
 }
 
+function normalizeAccessMode(mode) {
+  return mode === 'personal' ? 'personal' : 'admin'
+}
+
 /** 当前生效的 new-api 连接配置（运行时覆盖环境变量）。 */
 export function getNewApiConfig() {
+  const accessMode = normalizeAccessMode(runtime.accessMode || process.env.NEWAPI_ACCESS_MODE)
   return {
     baseUrl: trimTrailingSlash(runtime.baseUrl || process.env.NEWAPI_BASE_URL || ''),
     token: runtime.token || process.env.NEWAPI_TOKEN || '',
     userId: String(runtime.userId || process.env.NEWAPI_USER_ID || ''),
+    accessMode,
+    username: runtime.username || process.env.NEWAPI_USERNAME || '',
+    displayName: runtime.displayName || '',
+    role: Number(runtime.role ?? process.env.NEWAPI_ROLE ?? 0),
   }
 }
 
 /** 持久化运行时连接配置到磁盘。 */
-export function saveNewApiConfig({ baseUrl, token, userId }) {
+export function saveNewApiConfig({ baseUrl, token, userId, accessMode = 'admin', username = '', displayName = '', role = 0 }) {
   if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true })
   runtime = {
     baseUrl: trimTrailingSlash(baseUrl) || '',
     token: token || '',
     userId: String(userId || ''),
+    accessMode: normalizeAccessMode(accessMode),
+    username: username || '',
+    displayName: displayName || '',
+    role: Number(role) || 0,
   }
   writeFileSync(RUNTIME_CONFIG_FILE, JSON.stringify(runtime, null, 2), 'utf-8')
   return getNewApiConfig()
@@ -67,6 +80,10 @@ export function clearNewApiConfig() {
 export function isConfigured() {
   const { baseUrl, token } = getNewApiConfig()
   return Boolean(baseUrl && token)
+}
+
+export function isPersonalMode() {
+  return getNewApiConfig().accessMode === 'personal'
 }
 
 export const config = {

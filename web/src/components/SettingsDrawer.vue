@@ -52,6 +52,8 @@ async function onLogout() {
           <div class="section-title">当前连接</div>
           <div class="info">
             <div class="row"><span class="k">服务器</span><span class="v mono">{{ conn.mock ? 'MOCK 样例数据' : conn.baseUrl || '未配置' }}</span></div>
+            <div class="row"><span class="k">模式</span><span class="v">{{ conn.accessMode === 'personal' ? '个人用户' : '管理员' }}</span></div>
+            <div class="row"><span class="k">当前用户</span><span class="v mono">{{ conn.username || conn.displayName || '-' }}</span></div>
             <div class="row"><span class="k">用户 ID</span><span class="v mono">{{ conn.userId || '-' }}</span></div>
             <div class="row"><span class="k">令牌</span><span class="v mono">{{ conn.tokenConfigured ? conn.tokenMask : '未配置' }}</span></div>
           </div>

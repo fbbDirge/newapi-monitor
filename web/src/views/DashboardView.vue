@@ -3,6 +3,7 @@ import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useFiltersStore } from '@/stores/filters'
 import { useThemeStore } from '@/stores/theme'
 import { useUsersStore } from '@/stores/users'
+import { useConnectionStore } from '@/stores/connection'
 import { getDashboardSummary, getLogs, pickPage } from '@/api/newapi'
 import { formatUsd, formatNumber, formatTokens, quotaToUsd } from '@/utils/quota'
 import { formatDay, formatHour, formatDayHour, formatDateTime, bucketUnit, startOfDay } from '@/utils/time'
@@ -16,6 +17,7 @@ import SettingsDrawer from '@/components/SettingsDrawer.vue'
 const filters = useFiltersStore()
 const theme = useThemeStore()
 const usersStore = useUsersStore()
+const conn = useConnectionStore()
 
 const loading = ref(false)
 const errMsg = ref('')
@@ -59,9 +61,15 @@ const RISK_LIMIT = {
   tokensWarm: 8000,
 }
 
+const isPersonalMode = computed(() => conn.accessMode === 'personal')
+const personalUsername = computed(() => conn.username || conn.displayName || '')
+const effectiveUsername = computed(() => (isPersonalMode.value ? personalUsername.value : filters.username))
+
 const selectedUser = computed({
-  get: () => filters.username,
-  set: (v) => filters.setUsername(v),
+  get: () => effectiveUsername.value,
+  set: (v) => {
+    if (!isPersonalMode.value) filters.setUsername(v)
+  },
 })
 const modelDraft = ref(filters.modelName)
 let modelCommitTimer = null
@@ -101,8 +109,13 @@ const filterChips = computed(() => {
       removable: filters.preset !== DEFAULT_PRESET,
     },
   ]
-  if (filters.username) {
-    chips.push({ key: 'user', label: '用户', value: filters.username, removable: true })
+  if (effectiveUsername.value) {
+    chips.push({
+      key: 'user',
+      label: isPersonalMode.value ? '个人' : '用户',
+      value: effectiveUsername.value,
+      removable: !isPersonalMode.value,
+    })
   }
   if (filters.modelName) {
     chips.push({ key: 'model', label: '模型', value: filters.modelName, removable: true })
@@ -111,18 +124,18 @@ const filterChips = computed(() => {
 })
 
 const hasActiveFilters = computed(() =>
-  filters.preset !== DEFAULT_PRESET || Boolean(filters.username) || Boolean(filters.modelName),
+  filters.preset !== DEFAULT_PRESET || (!isPersonalMode.value && Boolean(filters.username)) || Boolean(filters.modelName),
 )
 
 function removeFilterChip(key) {
   if (key === 'time') filters.setPreset(DEFAULT_PRESET)
-  if (key === 'user') filters.setUsername('')
+  if (key === 'user' && !isPersonalMode.value) filters.setUsername('')
   if (key === 'model') filters.setModel('')
 }
 
 function resetAllFilters() {
   filters.setPreset(DEFAULT_PRESET)
-  filters.setUsername('')
+  if (!isPersonalMode.value) filters.setUsername('')
   filters.setModel('')
 }
 
@@ -134,7 +147,7 @@ async function load() {
       getDashboardSummary({
         startTs: filters.startTs,
         endTs: filters.endTs,
-        username: filters.username,
+        username: effectiveUsername.value,
         modelName: filters.modelName,
       }),
       getLogs({
@@ -143,7 +156,7 @@ async function load() {
         type: 2,
         startTs: filters.startTs,
         endTs: filters.endTs,
-        username: filters.username,
+        username: effectiveUsername.value,
         modelName: filters.modelName,
       }),
     ])
@@ -405,10 +418,12 @@ function rankBarColor(i) {
 }
 
 function pickUser(username) {
+  if (isPersonalMode.value) return
   filters.setUsername(filters.username === username ? '' : username)
 }
 // 弹窗里点用户：筛选并关闭弹窗
 function pickUserFromModal(username) {
+  if (isPersonalMode.value) return
   filters.setUsername(filters.username === username ? '' : username)
   rankAllOpen.value = false
 }
@@ -418,6 +433,7 @@ function logUser(row) {
 }
 
 function pickLogUser(row) {
+  if (isPersonalMode.value) return
   const name = logUser(row)
   if (name && name !== '-') filters.setUsername(filters.username === name ? '' : name)
 }
@@ -612,7 +628,7 @@ const historyRangeText = computed(() => {
 })
 
 function syncHistoryFiltersFromDashboard() {
-  historyFilters.username = filters.username || ''
+  historyFilters.username = effectiveUsername.value || ''
   historyFilters.modelName = filters.modelName || ''
   historyFilters.channel = ''
   historyFilters.tokenName = ''
@@ -629,7 +645,7 @@ async function loadHistory(page = historyPage.value) {
       type: 2,
       startTs: filters.startTs,
       endTs: filters.endTs,
-      username: historyFilters.username,
+      username: isPersonalMode.value ? effectiveUsername.value : historyFilters.username,
       modelName: historyFilters.modelName,
       channel: historyFilters.channel,
       tokenName: historyFilters.tokenName,
@@ -659,7 +675,7 @@ function applyHistoryFilters() {
 }
 
 function clearHistoryFilters() {
-  historyFilters.username = ''
+  historyFilters.username = isPersonalMode.value ? effectiveUsername.value : ''
   historyFilters.modelName = ''
   historyFilters.channel = ''
   historyFilters.tokenName = ''
@@ -678,6 +694,7 @@ function changeHistoryPageSize(event) {
 }
 
 function pickHistoryUser(row) {
+  if (isPersonalMode.value) return
   const name = logUser(row)
   if (!name || name === '-') return
   historyFilters.username = name
@@ -690,13 +707,15 @@ function pickHistoryModel(model) {
   applyHistoryFilters()
 }
 
-watch(() => [filters.startTs, filters.endTs, filters.username, filters.modelName], load)
+watch(() => [filters.startTs, filters.endTs, effectiveUsername.value, filters.modelName], load)
 watch(() => filters.modelName, (value) => {
   if (value !== modelDraft.value) modelDraft.value = value
 })
 watch(() => theme.theme, () => {}) // 图表自身响应主题
 onMounted(async () => {
-  await usersStore.load() // 先加载用户名映射，再拉数据
+  if (!conn.loaded) await conn.load()
+  if (isPersonalMode.value) filters.setUsername('')
+  await usersStore.load(true) // 先加载用户名映射，再拉数据
   load()
 })
 </script>
@@ -710,14 +729,18 @@ onMounted(async () => {
         <div class="titles">
           <h1>new-api 用量监控大屏</h1>
           <span class="sub">
-            {{ selectedUser ? `用户：${selectedUser}` : '全部用户' }} ·
+            {{ isPersonalMode ? `个人：${selectedUser || '-'}` : selectedUser ? `用户：${selectedUser}` : '全部用户' }} ·
             <template v-if="lastUpdated">更新于 {{ lastUpdated }}</template>
             <template v-else>加载中…</template>
           </span>
         </div>
       </div>
       <div class="controls">
-        <UserFilter v-model="selectedUser" />
+        <div v-if="isPersonalMode" class="locked-user">
+          <AppIcon name="users" :size="15" />
+          <span>{{ selectedUser || '个人用户' }}</span>
+        </div>
+        <UserFilter v-else v-model="selectedUser" />
         <input
           :value="modelDraft"
           class="input model-input"
@@ -769,7 +792,7 @@ onMounted(async () => {
       <StatCard class="kpi-main" label="累计总消耗" :value="kpiTotalUsed" tone="rose" icon="money" sub="全部用户注册以来" badge="全量" />
       <StatCard class="kpi-main" label="区间消耗" :value="kpiQuota" tone="orange" icon="money" sub="当前筛选范围内" badge="核心" />
       <StatCard label="总请求数" :value="kpiRequests" tone="blue" icon="pulse" sub="区间内调用次数" />
-      <StatCard label="总 Token" :value="kpiTokens" tone="green" icon="cube" sub="prompt + completion" />
+      <StatCard label="总 Token" :value="kpiTokens" unit="Tokens" tone="green" icon="cube" sub="prompt + completion" />
       <StatCard label="活跃用户" :value="activeUsers" tone="teal" icon="users" sub="区间内有调用" />
       <div class="rate-panel card">
         <div class="rate-head">
@@ -818,6 +841,7 @@ onMounted(async () => {
             :key="u.username"
             class="rank-item"
             :class="{ active: u.username === selectedUser }"
+            :disabled="isPersonalMode"
             @click="pickUser(u.username)"
           >
             <span class="rank-no" :class="`medal-${i + 1}`">
@@ -877,7 +901,7 @@ onMounted(async () => {
             </span>
           </div>
           <div class="risk-subject">
-            <button class="table-link" :class="{ active: logUser(row) === selectedUser }" @click="pickLogUser(row)">
+            <button class="table-link" :class="{ active: logUser(row) === selectedUser }" :disabled="isPersonalMode" @click="pickLogUser(row)">
               {{ logUser(row) }}
             </button>
             <button class="model-chip" :class="{ active: row.model_name === filters.modelName }" @click="pickLogModel(row.model_name)">
@@ -918,7 +942,7 @@ onMounted(async () => {
             <tr v-for="row in logs" v-else :key="row.id" :class="[logCostClass(row), logLatencyClass(row)]">
               <td class="mono nowrap">{{ formatDateTime(row.created_at) }}</td>
               <td>
-                <button class="table-link" :class="{ active: logUser(row) === selectedUser }" @click="pickLogUser(row)">
+                <button class="table-link" :class="{ active: logUser(row) === selectedUser }" :disabled="isPersonalMode" @click="pickLogUser(row)">
                   {{ logUser(row) }}
                 </button>
               </td>
@@ -965,6 +989,7 @@ onMounted(async () => {
               :key="u.username"
               class="rank-item"
               :class="{ active: u.username === selectedUser }"
+              :disabled="isPersonalMode"
               @click="pickUserFromModal(u.username)"
             >
               <span class="rank-no" :class="`medal-${i + 1}`">
@@ -995,6 +1020,7 @@ onMounted(async () => {
               v-model.trim="historyFilters.username"
               class="input"
               placeholder="用户名"
+              :disabled="isPersonalMode"
               @keyup.enter="applyHistoryFilters"
             />
             <input
@@ -1035,7 +1061,7 @@ onMounted(async () => {
                 <tr v-for="row in historyRows" v-else :key="row.id" :class="[logCostClass(row), logLatencyClass(row)]">
                   <td class="mono nowrap">{{ formatDateTime(row.created_at) }}</td>
                   <td>
-                    <button class="table-link" @click="pickHistoryUser(row)">
+                    <button class="table-link" :disabled="isPersonalMode" @click="pickHistoryUser(row)">
                       {{ logUser(row) }}
                     </button>
                   </td>
@@ -1149,6 +1175,29 @@ onMounted(async () => {
 .model-input {
   width: 150px;
 }
+.locked-user {
+  width: 220px;
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  background: var(--bg-quinary);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.locked-user span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.locked-user svg {
+  flex-shrink: 0;
+  color: var(--primary-active);
+}
 .filter-summary {
   display: flex;
   align-items: center;
@@ -1258,7 +1307,7 @@ onMounted(async () => {
 }
 .kpis {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
 }
 .kpi-main {
@@ -1514,6 +1563,12 @@ onMounted(async () => {
 }
 .rank-item:hover {
   background: var(--bg-hover);
+}
+.rank-item:disabled {
+  cursor: default;
+}
+.rank-item:disabled:hover {
+  background: transparent;
 }
 .rank-item.active {
   background: var(--primary-soft);
@@ -1803,6 +1858,12 @@ onMounted(async () => {
 .table-link:hover,
 .table-link.active {
   color: var(--primary-active);
+}
+.table-link:disabled {
+  cursor: default;
+}
+.table-link:disabled:hover {
+  color: var(--text-primary);
 }
 .model-chip {
   max-width: 190px;

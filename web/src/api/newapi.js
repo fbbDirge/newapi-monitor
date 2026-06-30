@@ -79,6 +79,11 @@ export async function getUsers({ page = 1, pageSize = 20 } = {}) {
   return unwrap(resp)
 }
 
+export async function getCurrentUser() {
+  const resp = await http.get(`${NEWAPI}/api/user/self`)
+  return unwrap(resp)
+}
+
 export async function searchUsers({ keyword, group, role, status, page = 1, pageSize = 20 } = {}) {
   const resp = await http.get(`${NEWAPI}/api/user/search`, {
     params: clean({ keyword, group, role, status, p: page, page_size: pageSize }),

@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useConnectionStore } from '@/stores/connection'
 import { useThemeStore } from '@/stores/theme'
@@ -10,9 +10,11 @@ const route = useRoute()
 const conn = useConnectionStore()
 const theme = useThemeStore()
 
-const form = ref({ baseUrl: '', token: '', userId: '', remember: true })
+const form = ref({ baseUrl: '', token: '', userId: '', accessMode: 'admin', remember: true })
 const loading = ref(false)
 const errMsg = ref('')
+
+const isPersonal = computed(() => form.value.accessMode === 'personal')
 
 async function onSubmit() {
   errMsg.value = ''
@@ -49,6 +51,23 @@ async function onSubmit() {
       </div>
 
       <form @submit.prevent="onSubmit">
+        <div class="mode-switch" role="group" aria-label="登录模式">
+          <button
+            type="button"
+            :class="{ active: form.accessMode === 'admin' }"
+            @click="form.accessMode = 'admin'"
+          >
+            管理员
+          </button>
+          <button
+            type="button"
+            :class="{ active: form.accessMode === 'personal' }"
+            @click="form.accessMode = 'personal'"
+          >
+            个人用户
+          </button>
+        </div>
+
         <div class="field">
           <label>服务器地址</label>
           <input
@@ -70,7 +89,7 @@ async function onSubmit() {
         </div>
         <div class="field">
           <label>用户 ID</label>
-          <input v-model="form.userId" class="input" placeholder="管理员用户 ID，例如 1" />
+          <input v-model="form.userId" class="input" :placeholder="isPersonal ? '个人用户 ID，例如 3' : '管理员用户 ID，例如 1'" />
         </div>
 
         <label class="remember">
@@ -86,7 +105,8 @@ async function onSubmit() {
       </form>
 
       <p class="hint text-tertiary">
-        令牌仅保存在后端，不会暴露给浏览器。验证通过后才会进入看板。
+        {{ isPersonal ? '个人用户模式只展示当前账号用量，不能切换到其他用户。' : '管理员模式可查看全局用量与全部用户。' }}
+        令牌仅保存在后端，不会暴露给浏览器。
       </p>
     </div>
   </div>
@@ -148,6 +168,31 @@ async function onSubmit() {
 }
 .field {
   margin-bottom: 16px;
+}
+.mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px;
+  margin-bottom: 18px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-tertiary);
+}
+.mode-switch button {
+  height: 34px;
+  border: none;
+  border-radius: calc(var(--radius-md) - 3px);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mode-switch button.active {
+  background: var(--primary-color);
+  color: var(--primary-contrast);
+  box-shadow: var(--shadow);
 }
 .field label {
   display: block;

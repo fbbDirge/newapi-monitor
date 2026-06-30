@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { getUsers, pickPage } from '@/api/newapi'
+import { getCurrentUser, getUsers, pickPage } from '@/api/newapi'
+import { useConnectionStore } from '@/stores/connection'
 
 // 用户名解析：new-api 的统计/日志接口返回的名字是历史快照，
 // 可能是登录名也可能是旧昵称（display_name）。这里缓存全量用户表，
@@ -21,8 +22,11 @@ export const useUsersStore = defineStore('users', () => {
   async function load(force = false) {
     if (loaded.value && !force) return
     try {
-      const data = await getUsers({ page: 1, pageSize: 1000 })
-      const items = pickPage(data).items || []
+      const conn = useConnectionStore()
+      const data = conn.accessMode === 'personal'
+        ? { items: [await getCurrentUser()], total: 1 }
+        : await getUsers({ page: 1, pageSize: 1000 })
+      const items = pickPage(data).items.filter(Boolean) || []
       list.value = items
       const un = {}
       const displayBuckets = {}

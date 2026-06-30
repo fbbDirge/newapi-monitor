@@ -25,10 +25,14 @@ export function formatNumber(n) {
   return (Number(n) || 0).toLocaleString('en-US')
 }
 
-/** tokens 友好显示（k/M）。 */
+/** tokens 友好显示（中文量级：万/百万/千万/亿/万亿）。 */
 export function formatTokens(n) {
   const v = Number(n) || 0
-  if (v >= 1_000_000) return (v / 1_000_000).toFixed(2) + 'M'
-  if (v >= 1000) return (v / 1000).toFixed(1) + 'k'
-  return String(v)
+  const format = (value, digits = 1) => Number(value.toFixed(digits)).toLocaleString('zh-CN')
+  if (v >= 1_000_000_000_000) return format(v / 1_000_000_000_000, 2) + '万亿'
+  if (v >= 100_000_000) return format(v / 100_000_000, 2) + '亿'
+  if (v >= 10_000_000) return format(v / 10_000_000, 1) + '千万'
+  if (v >= 1_000_000) return format(v / 1_000_000, 1) + '百万'
+  if (v >= 10_000) return format(v / 10_000, 1) + '万'
+  return formatNumber(v)
 }

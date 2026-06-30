@@ -6,6 +6,10 @@ import http from '@/api/http'
 export const useConnectionStore = defineStore('connection', () => {
   const baseUrl = ref('')
   const userId = ref('')
+  const accessMode = ref('admin')
+  const username = ref('')
+  const displayName = ref('')
+  const role = ref(0)
   const tokenConfigured = ref(false)
   const tokenMask = ref('')
   const mock = ref(false)
@@ -20,6 +24,10 @@ export const useConnectionStore = defineStore('connection', () => {
       const d = data.data || data
       baseUrl.value = d.baseUrl || ''
       userId.value = d.userId || ''
+      accessMode.value = d.accessMode || 'admin'
+      username.value = d.username || ''
+      displayName.value = d.displayName || ''
+      role.value = Number(d.role) || 0
       tokenConfigured.value = !!d.tokenConfigured
       tokenMask.value = d.tokenMask || ''
       mock.value = !!d.mock
@@ -32,11 +40,12 @@ export const useConnectionStore = defineStore('connection', () => {
   }
 
   // 登录：保存连接并实测，成功才置为已登录。
-  async function login({ baseUrl: b, token, userId: u, remember = true }) {
+  async function login({ baseUrl: b, token, userId: u, accessMode: mode = 'admin', remember = true }) {
     const { data } = await http.post('/app-api/login', {
       baseUrl: b,
       token,
       userId: u,
+      accessMode: mode,
       remember,
     })
     await load()
@@ -51,12 +60,17 @@ export const useConnectionStore = defineStore('connection', () => {
       configured.value = false
       tokenConfigured.value = false
       baseUrl.value = ''
+      userId.value = ''
+      accessMode.value = 'admin'
+      username.value = ''
+      displayName.value = ''
+      role.value = 0
       status.value = 'unknown'
     }
   }
 
-  async function save({ baseUrl: b, token, userId: u }) {
-    const { data } = await http.put('/app-api/settings', { baseUrl: b, token, userId: u })
+  async function save({ baseUrl: b, token, userId: u, accessMode: mode }) {
+    const { data } = await http.put('/app-api/settings', { baseUrl: b, token, userId: u, accessMode: mode })
     await load()
     return data
   }
@@ -77,6 +91,10 @@ export const useConnectionStore = defineStore('connection', () => {
   return {
     baseUrl,
     userId,
+    accessMode,
+    username,
+    displayName,
+    role,
     tokenConfigured,
     tokenMask,
     mock,
