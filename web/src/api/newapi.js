@@ -70,6 +70,29 @@ export async function getDashboardSummary({ startTs, endTs, username, modelName 
   return unwrap(resp)
 }
 
+export async function getKeyRanking({
+  page = 1,
+  pageSize = 100,
+  sort = 'used',
+  order = 'desc',
+  refresh = false,
+  startDate,
+  endDate,
+} = {}) {
+  const resp = await http.get(`${APP}/keys`, {
+    params: clean({
+      p: page,
+      page_size: pageSize,
+      sort,
+      order,
+      refresh: refresh ? 1 : undefined,
+      start_date: startDate,
+      end_date: endDate,
+    }),
+  })
+  return unwrap(resp)
+}
+
 // ===== 用户 =====
 
 export async function getUsers({ page = 1, pageSize = 20 } = {}) {
@@ -93,6 +116,15 @@ export async function searchUsers({ keyword, group, role, status, page = 1, page
 
 export async function getUser(id) {
   const resp = await http.get(`${NEWAPI}/api/user/${id}`)
+  return unwrap(resp)
+}
+
+// ===== Key =====
+
+export async function getTokens({ page = 1, pageSize = 100 } = {}) {
+  const resp = await http.get(`${NEWAPI}/api/token/`, {
+    params: clean({ p: page, page_size: pageSize }),
+  })
   return unwrap(resp)
 }
 

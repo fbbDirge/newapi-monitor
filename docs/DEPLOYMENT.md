@@ -22,6 +22,11 @@
 | `MOCK` | 否 | `0` | `1` 或 `true` 时使用样例数据 |
 | `CORS_ORIGIN` | 否 | `http://localhost:5173` | 开发期允许的前端来源，多个值用逗号分隔 |
 | `DATA_DIR` | 否 | `server/data` | 运行时配置持久化目录 |
+| `NEWAPI_DB_TYPE` | 否 | 空 | 全站 Key 排名用数据库类型：`mysql` / `postgres` / `sqlite` |
+| `NEWAPI_DB_DSN` | 否 | 空 | 全站 Key 排名用只读数据库连接，不配置时仅显示当前登录账号 Key |
+| `HERMES_PLATFORMS` | 否 | 空 | Hermes 管理平台连接 JSON 数组，用于关联 Key 的使用人、实例和 Docker 容器 |
+| `HERMES_SSH_SOURCES` | 否 | 空 | 无只读 API 时，通过受限 SSH Key 执行固定映射查询的数据源 JSON 数组 |
+| `HERMES_CACHE_TTL_SECONDS` | 否 | `60` | Hermes 平台数据缓存秒数，最低 10 秒 |
 
 连接配置优先级：
 
@@ -74,6 +79,45 @@ npm run dev
 
 - 管理员：查看全局用量，需要账号具备 new-api 管理接口权限。
 - 个人用户：只查看当前账号用量，适合非管理员账号。
+
+### 3.3 查看全部用户 Key
+
+new-api 自带 `/api/token/` 只能返回当前登录账号自己的 Key。若要在本看板查看全部用户 Key 排名、余额和所属用户，需要给后端配置 new-api 数据库的只读连接：
+
+```env
+# MySQL
+NEWAPI_DB_TYPE=mysql
+NEWAPI_DB_DSN=mysql://readonly_user:password@127.0.0.1:3306/newapi
+
+# PostgreSQL
+NEWAPI_DB_TYPE=postgres
+NEWAPI_DB_DSN=postgres://readonly_user:password@127.0.0.1:5432/newapi
+
+# SQLite，本机或容器内必须能读到该 db 文件
+NEWAPI_DB_TYPE=sqlite
+NEWAPI_DB_DSN=/path/to/new-api.db
+```
+
+Hermes 平台关联使用服务端 Bearer Token。Token 不会返回浏览器，也不要提交到 Git：
+
+```env
+HERMES_PLATFORMS=[{"id":"internal-124","name":"内网 Hermes","baseUrl":"http://192.168.1.124:8081","dockerHost":"192.168.1.124","token":"replace-with-service-token"}]
+HERMES_CACHE_TTL_SECONDS=60
+```
+
+无只读 API 的平台可配置受限 SSH 数据源。远端 `authorized_keys` 必须使用 `command=...`、`restrict`，确保该 Key 只能执行固定的只读映射查询：
+
+```env
+HERMES_SSH_SOURCES=[{"id":"public-cloud","name":"Hermes Cloud","dockerHost":"192.168.1.124","sshHost":"192.168.1.124","sshUser":"jianxin","sshKeyPath":"/home/jianxin/.ssh/hermes_key_map"}]
+```
+
+平台 Token 至少需要只读访问 `/api/keys`、`/api/instances` 和 `/api/users`。当前管理平台 JWT 按用户角色授权时，应绑定专用账号，并通过停用账号或更新 `auth_version` 撤销 Token。
+
+安全建议：
+
+- 使用只读数据库账号，只授予 `users` 和 `tokens` 表的 `SELECT` 权限。
+- 看板接口只返回脱敏 Key，不返回完整明文 Key。
+- 未配置数据库或查询失败时，Key 面板会自动降级为当前登录账号 Key，并显示提示。
 
 ## 4. 生产构建
 

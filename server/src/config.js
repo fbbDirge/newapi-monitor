@@ -35,6 +35,51 @@ function normalizeAccessMode(mode) {
   return mode === 'personal' ? 'personal' : 'admin'
 }
 
+function trimString(value) {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function parseHermesPlatforms(value) {
+  if (!trimString(value)) return []
+  try {
+    const rows = JSON.parse(value)
+    if (!Array.isArray(rows)) return []
+    return rows
+      .map((row, index) => ({
+        id: trimString(row?.id) || `hermes-${index + 1}`,
+        name: trimString(row?.name) || trimString(row?.baseUrl) || `Hermes ${index + 1}`,
+        baseUrl: trimTrailingSlash(trimString(row?.baseUrl)),
+        dockerHost: trimString(row?.dockerHost),
+        token: trimString(row?.token),
+      }))
+      .filter((row) => row.baseUrl && row.token)
+  } catch (err) {
+    console.warn('[config] HERMES_PLATFORMS 不是有效 JSON，已忽略:', err.message)
+    return []
+  }
+}
+
+function parseHermesSshSources(value) {
+  if (!trimString(value)) return []
+  try {
+    const rows = JSON.parse(value)
+    if (!Array.isArray(rows)) return []
+    return rows
+      .map((row, index) => ({
+        id: trimString(row?.id) || `hermes-ssh-${index + 1}`,
+        name: trimString(row?.name) || trimString(row?.sshHost) || `Hermes SSH ${index + 1}`,
+        dockerHost: trimString(row?.dockerHost) || trimString(row?.sshHost),
+        sshHost: trimString(row?.sshHost),
+        sshUser: trimString(row?.sshUser),
+        sshKeyPath: trimString(row?.sshKeyPath),
+      }))
+      .filter((row) => row.sshHost && row.sshUser && row.sshKeyPath)
+  } catch (err) {
+    console.warn('[config] HERMES_SSH_SOURCES 不是有效 JSON，已忽略:', err.message)
+    return []
+  }
+}
+
 /** 当前生效的 new-api 连接配置（运行时覆盖环境变量）。 */
 export function getNewApiConfig() {
   const accessMode = normalizeAccessMode(runtime.accessMode || process.env.NEWAPI_ACCESS_MODE)
@@ -96,4 +141,11 @@ export const config = {
   // 前端打包产物目录（生产托管）
   webDist: resolve(__dirname, '../../web/dist'),
   dataDir: DATA_DIR,
+  keyDb: {
+    type: trimString(process.env.NEWAPI_DB_TYPE).toLowerCase(),
+    dsn: trimString(process.env.NEWAPI_DB_DSN),
+  },
+  hermesPlatforms: parseHermesPlatforms(process.env.HERMES_PLATFORMS),
+  hermesSshSources: parseHermesSshSources(process.env.HERMES_SSH_SOURCES),
+  hermesCacheTtlMs: Math.max(10, Number(process.env.HERMES_CACHE_TTL_SECONDS) || 60) * 1000,
 }

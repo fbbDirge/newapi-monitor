@@ -13,6 +13,13 @@ services:
       NEWAPI_TOKEN: ${NEWAPI_TOKEN:-}
       # 管理员用户 ID
       NEWAPI_USER_ID: ${NEWAPI_USER_ID:-}
+      # 可选：全站 Key 排名用，只读连接 new-api 数据库
+      NEWAPI_DB_TYPE: ${NEWAPI_DB_TYPE:-}
+      NEWAPI_DB_DSN: ${NEWAPI_DB_DSN:-}
+      # 可选：Hermes 管理平台 Key/实例/容器关联（JSON 数组）
+      HERMES_PLATFORMS: ${HERMES_PLATFORMS:-}
+      HERMES_SSH_SOURCES: ${HERMES_SSH_SOURCES:-}
+      HERMES_CACHE_TTL_SECONDS: ${HERMES_CACHE_TTL_SECONDS:-60}
       # 无真实 new-api 时设为 1 走样例数据
       MOCK: ${MOCK:-0}
       PORT: 3000

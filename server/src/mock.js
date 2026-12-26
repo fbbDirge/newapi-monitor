@@ -76,6 +76,41 @@ function buildUsers(p, pageSize, keyword) {
   return { items, total, page, page_size: size }
 }
 
+function buildTokens(p, pageSize) {
+  const total = 18
+  const page = p || 1
+  const size = pageSize || 20
+  const all = Array.from({ length: total }, (_, i) => {
+    const idx = i + 1
+    const used = Math.floor(rand(idx + 7) * 6_000_000)
+    const remain = Math.floor(rand(idx + 13) * 4_500_000)
+    return {
+      id: 700 - idx,
+      user_id: 1,
+      key: `mock**********${String(idx).padStart(4, '0')}`,
+      status: idx % 9 === 0 ? 2 : 1,
+      name: `key-${idx}`,
+      created_time: Math.floor(Date.now() / 1000) - idx * 86400,
+      accessed_time: idx % 5 === 0 ? 0 : Math.floor(Date.now() / 1000) - idx * 3600,
+      expired_time: idx % 7 === 0 ? Math.floor(Date.now() / 1000) + idx * 86400 : -1,
+      remain_quota: remain,
+      unlimited_quota: idx % 6 === 0,
+      model_limits_enabled: false,
+      model_limits: '',
+      allow_ips: '',
+      used_quota: used,
+      today_quota: Math.floor(rand(idx + 21) * 300_000),
+      yesterday_quota: Math.floor(rand(idx + 22) * 500_000),
+      seven_day_quota: Math.floor(rand(idx + 23) * 2_500_000),
+      range_quota: Math.floor(rand(idx + 24) * 1_800_000),
+      group: GROUPS[idx % GROUPS.length],
+      cross_group_retry: false,
+      DeletedAt: null,
+    }
+  })
+  return { items: all.slice((page - 1) * size, page * size), total, page, page_size: size }
+}
+
 function buildLogs(p, pageSize, username, modelName) {
   const page = p || 1
   const size = pageSize || 20
@@ -144,6 +179,9 @@ export function mockResponse(method, pathWithQuery) {
   }
   if (method === 'GET' && path === '/api/log/') {
     return ok(buildLogs(num('p'), num('page_size'), q.get('username'), q.get('model_name')))
+  }
+  if (method === 'GET' && path === '/api/token/') {
+    return ok(buildTokens(num('p'), num('page_size')))
   }
   if (method === 'GET' && path === '/api/group/') {
     return ok(GROUPS)

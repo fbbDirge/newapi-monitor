@@ -88,3 +88,14 @@ export function tsToLocalInput(ts) {
     d.getMinutes(),
   )}`
 }
+
+/** 偏移指定天数（负数为过去）的上海时区日期字符串 'YYYY-MM-DD'。 */
+export function shanghaiDateOffset(days = 0) {
+  const date = new Date(Date.now() + days * 86400 * 1000)
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date)
+}

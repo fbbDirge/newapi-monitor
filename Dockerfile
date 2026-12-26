@@ -12,6 +12,9 @@ RUN npm run build
 FROM node:18-alpine AS runtime
 WORKDIR /app
 
+# Hermes 绑定映射通过受限 SSH 强制命令读取，不向容器授予数据库权限。
+RUN apk add --no-cache openssh-client
+
 # 仅装生产依赖
 COPY server/package*.json ./server/
 RUN cd server && npm ci --omit=dev

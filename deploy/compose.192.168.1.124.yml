@@ -1,0 +1,25 @@
+services:
+  newapi-dashboard:
+    build: .
+    image: newapi-dashboard:latest
+    container_name: newapi-dashboard
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      NEWAPI_BASE_URL: ${NEWAPI_BASE_URL:-}
+      NEWAPI_TOKEN: ${NEWAPI_TOKEN:-}
+      NEWAPI_USER_ID: ${NEWAPI_USER_ID:-}
+      NEWAPI_DB_TYPE: ${NEWAPI_DB_TYPE:-}
+      NEWAPI_DB_DSN: ${NEWAPI_DB_DSN:-}
+      HERMES_PLATFORMS: ${HERMES_PLATFORMS:-}
+      HERMES_SSH_SOURCES: ${HERMES_SSH_SOURCES:-}
+      HERMES_CACHE_TTL_SECONDS: ${HERMES_CACHE_TTL_SECONDS:-60}
+      MOCK: ${MOCK:-0}
+      PORT: 8092
+      NODE_ENV: production
+      DATA_DIR: /app/data
+    volumes:
+      - ./data:/app/data
+      - /home/jianxin/.ssh/newapi_dashboard_hermes66:/run/secrets/hermes_key_map:ro
+      - /home/jianxin/.ssh/newapi_dashboard_hermes66_known_hosts:/root/.ssh/known_hosts:ro
+      - /home/jianxin/.ssh/newapi_dashboard_hermes124:/run/secrets/hermes_key_map_124:ro

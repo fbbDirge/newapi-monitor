@@ -7,6 +7,7 @@ import proxyPlugin from './plugins/proxy.js'
 import healthRoutes from './routes/health.js'
 import settingsRoutes from './routes/settings.js'
 import dashboardRoutes from './routes/dashboard.js'
+import keyRoutes from './routes/keys.js'
 
 const app = Fastify({
   logger: {
@@ -27,6 +28,7 @@ await app.register(fastifyCors, {
 await app.register(healthRoutes)
 await app.register(settingsRoutes)
 await app.register(dashboardRoutes)
+await app.register(keyRoutes)
 
 // 反向代理 /newapi/* → new-api
 await app.register(proxyPlugin)

@@ -4,12 +4,13 @@ import { useFiltersStore } from '@/stores/filters'
 import { useThemeStore } from '@/stores/theme'
 import { useUsersStore } from '@/stores/users'
 import { useConnectionStore } from '@/stores/connection'
-import { getDashboardSummary, getLogs, pickPage } from '@/api/newapi'
+import { getDashboardSummary, getKeyRanking, getLogs, pickPage } from '@/api/newapi'
 import { formatUsd, formatNumber, formatTokens, quotaToUsd } from '@/utils/quota'
-import { formatDay, formatHour, formatDayHour, formatDateTime, bucketUnit, startOfDay } from '@/utils/time'
+import { formatDay, formatHour, formatDayHour, formatDateTime, bucketUnit, startOfDay, shanghaiDateOffset } from '@/utils/time'
 import StatCard from '@/components/StatCard.vue'
 import UserFilter from '@/components/UserFilter.vue'
 import DateRangePicker from '@/components/DateRangePicker.vue'
+import DateRangeBox from '@/components/DateRangeBox.vue'
 import ChartBase from '@/components/ChartBase.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import SettingsDrawer from '@/components/SettingsDrawer.vue'
@@ -25,7 +26,6 @@ const stat = ref(null)
 const daily = ref([])
 const byUser = ref([])
 const logs = ref([])
-const riskLogs = ref([])
 const lastUpdated = ref('')
 const drawerOpen = ref(false)
 const historyOpen = ref(false)
@@ -35,12 +35,59 @@ const historyRows = ref([])
 const historyTotal = ref(0)
 const historyPage = ref(1)
 const historyPageSize = ref(30)
+const keyRowsRaw = ref([])
+const keyLoading = ref(false)
+const keyErr = ref('')
+const keyWarning = ref('')
+const keyScope = ref('current')
+const keySource = ref('')
+const keyDbConfigured = ref(false)
+const keyHermes = ref({ configured: false, platforms: [], warnings: [] })
+const keyMetric = ref('used') // used | remain | recent
+const keyAllOpen = ref(false)
+const keyAllPage = ref(1)
+const keyAllPageSize = ref(50)
 const historyFilters = reactive({
   username: '',
   modelName: '',
   channel: '',
   tokenName: '',
 })
+const keyAllFilters = reactive({
+  keyword: '',
+  owner: '',
+  hermes: '',
+  binding: '',
+  usage: '',
+  status: '',
+  group: '',
+  startDate: shanghaiDateOffset(-6),
+  endDate: shanghaiDateOffset(0),
+})
+const keyAllSort = reactive({ field: '', dir: -1 }) // field: today | yesterday | 7d | range | used; dir: -1 降序 / 1 升序
+const KEY_SORT_FIELDS = {
+  today: 'todayQuota',
+  yesterday: 'yesterdayQuota',
+  '7d': 'sevenDayQuota',
+  range: 'rangeQuota',
+  used: 'usedQuota',
+}
+function toggleKeyAllSort(field) {
+  if (keyAllSort.field !== field) {
+    keyAllSort.field = field
+    keyAllSort.dir = -1
+  } else if (keyAllSort.dir === -1) {
+    keyAllSort.dir = 1
+  } else {
+    keyAllSort.field = ''
+    keyAllSort.dir = -1
+  }
+  keyAllPage.value = 1
+}
+function keySortArrow(field) {
+  if (keyAllSort.field !== field) return '↕'
+  return keyAllSort.dir === -1 ? '↓' : '↑'
+}
 
 const DEFAULT_PRESET = '7d'
 const PRESET_LABELS = {
@@ -51,14 +98,10 @@ const PRESET_LABELS = {
   custom: '自定义',
 }
 const RISK_LIMIT = {
-  costHot: 0.03,
-  costWarm: 0.01,
   latencySlow: 15,
   latencyWarn: 8,
   firstResponseSlow: 5,
   firstResponseWarn: 2.5,
-  tokensHeavy: 32000,
-  tokensWarm: 8000,
 }
 
 const isPersonalMode = computed(() => conn.accessMode === 'personal')
@@ -163,8 +206,7 @@ async function load() {
     stat.value = summary.stat
     daily.value = summary.daily || []
     byUser.value = summary.byUser || []
-    riskLogs.value = pickPage(logData).items
-    logs.value = riskLogs.value.slice(0, 15)
+    logs.value = pickPage(logData).items.slice(0, 15)
     lastUpdated.value = new Date().toLocaleTimeString('zh-CN')
   } catch (e) {
     errMsg.value = e.friendlyMessage || e.message
@@ -172,9 +214,46 @@ async function load() {
     daily.value = []
     byUser.value = []
     logs.value = []
-    riskLogs.value = []
   } finally {
     loading.value = false
+  }
+}
+
+async function loadKeys({ refresh = false } = {}) {
+  keyLoading.value = true
+  keyErr.value = ''
+  keyWarning.value = ''
+  try {
+    const pageSize = 500
+    const maxPages = 20
+    let page = 1
+    let total = 0
+    const items = []
+    do {
+      const data = await getKeyRanking({
+        page,
+        pageSize,
+        sort: keyMetric.value,
+        refresh: refresh && page === 1,
+        startDate: keyAllFilters.startDate,
+        endDate: keyAllFilters.endDate,
+      })
+      const pageData = pickPage(data)
+      items.push(...pageData.items)
+      total = Number(pageData.total) || items.length
+      keyScope.value = data.scope || 'current'
+      keySource.value = data.source || ''
+      keyDbConfigured.value = !!data.dbConfigured
+      keyWarning.value = data.warning || ''
+      keyHermes.value = data.hermes || { configured: false, platforms: [], warnings: [] }
+      page += 1
+    } while (items.length < total && page <= maxPages)
+    keyRowsRaw.value = items.filter(Boolean)
+  } catch (e) {
+    keyErr.value = e.friendlyMessage || e.message
+    keyRowsRaw.value = []
+  } finally {
+    keyLoading.value = false
   }
 }
 
@@ -417,6 +496,217 @@ function rankBarColor(i) {
   return medal[i] || PALETTE[i % PALETTE.length]
 }
 
+const keyRows = computed(() =>
+  keyRowsRaw.value.map((row) => ({
+    ...row,
+    ownerName: row.owner_username || row.owner_display_name || (row.owner_user_id ? `用户 #${row.owner_user_id}` : '-'),
+    ownerSub: row.owner_display_name && row.owner_display_name !== row.owner_username ? row.owner_display_name : '',
+    ownerId: Number(row.owner_user_id || row.user_id) || 0,
+    nameText: row.name || `Key #${row.id || '-'}`,
+    keyText: row.key || '已隐藏',
+    usedQuota: Number(row.used_quota) || 0,
+    remainQuota: Number(row.remain_quota) || 0,
+    accessedAt: Number(row.accessed_time) || 0,
+    createdAt: Number(row.created_time) || 0,
+    expiredAt: Number(row.expired_time) || 0,
+    unlimited: Boolean(row.unlimited_quota),
+    todayQuota: Number(row.today_quota) || 0,
+    yesterdayQuota: Number(row.yesterday_quota) || 0,
+    sevenDayQuota: Number(row.seven_day_quota) || 0,
+    rangeQuota: Number(row.range_quota) || 0,
+    hermesAssignments: Array.isArray(row.hermes_assignments) ? row.hermes_assignments : [],
+  })),
+)
+const keyStats = computed(() => ({
+  total: keyRows.value.length,
+  owners: new Set(keyRows.value.map((row) => row.ownerId).filter(Boolean)).size,
+  active: keyRows.value.filter((row) => Number(row.status) === 1).length,
+  unlimited: keyRows.value.filter((row) => row.unlimited).length,
+  usedQuota: keyRows.value.reduce((s, row) => s + row.usedQuota, 0),
+  remainQuota: keyRows.value.reduce((s, row) => s + (row.unlimited ? 0 : row.remainQuota), 0),
+  boundKeys: keyRows.value.filter((row) => row.hermesAssignments.length).length,
+  containers: new Set(
+    keyRows.value.flatMap((row) => row.hermesAssignments.map((item) => `${item.docker_host}/${item.container_name}`)),
+  ).size,
+  todayQuota: keyRows.value.reduce((sum, row) => sum + row.todayQuota, 0),
+  yesterdayQuota: keyRows.value.reduce((sum, row) => sum + row.yesterdayQuota, 0),
+  sevenDayQuota: keyRows.value.reduce((sum, row) => sum + row.sevenDayQuota, 0),
+  rangeQuota: keyRows.value.reduce((sum, row) => sum + row.rangeQuota, 0),
+}))
+const keyHermesWarnings = computed(() => keyHermes.value?.warnings || [])
+const keyRangeLabel = computed(() => {
+  const start = keyAllFilters.startDate || '-'
+  const end = keyAllFilters.endDate || '-'
+  return start === end ? start : `${start} 至 ${end}`
+})
+const keyMetricLabel = computed(() => {
+  if (keyMetric.value === 'remain') return '按余额排序'
+  if (keyMetric.value === 'recent') return '按最近调用排序'
+  return '按已用排序'
+})
+const keyScopeText = computed(() => (keyScope.value === 'all' ? '全部用户 Key' : '当前账号 Key'))
+const keySorted = computed(() => {
+  const key = keyMetric.value
+  return [...keyRows.value].sort((a, b) => {
+    if (key === 'remain') {
+      if (a.unlimited !== b.unlimited) return a.unlimited ? -1 : 1
+      return (b.remainQuota || 0) - (a.remainQuota || 0)
+    }
+    if (key === 'recent') return (b.accessedAt || 0) - (a.accessedAt || 0)
+    return (b.usedQuota || 0) - (a.usedQuota || 0)
+  })
+})
+const keyRankRows = computed(() => keySorted.value.slice(0, 10))
+const keyPreviewText = computed(() => {
+  if (!keyRows.value.length) return '暂无 Key'
+  return `预览前 ${Math.min(10, keyRows.value.length)} 条 / 共 ${formatNumber(keyRows.value.length)} 条`
+})
+const keyAllFilteredRows = computed(() => {
+  const keyword = keyAllFilters.keyword.trim().toLowerCase()
+  const owner = keyAllFilters.owner.trim().toLowerCase()
+  const hermes = keyAllFilters.hermes.trim().toLowerCase()
+  const group = keyAllFilters.group.trim().toLowerCase()
+  const status = keyAllFilters.status
+  const binding = keyAllFilters.binding
+  const usage = keyAllFilters.usage
+  const rows = keySorted.value.filter((row) => {
+    if (status && String(row.status) !== status) return false
+    if (binding === 'bound' && !row.hermesAssignments.length) return false
+    if (binding === 'unbound' && row.hermesAssignments.length) return false
+    if (usage === 'used' && row.rangeQuota <= 0) return false
+    if (usage === 'unused' && row.rangeQuota > 0) return false
+    if (owner) {
+      const ownerText = `${row.ownerName} ${row.ownerSub} ${row.ownerId}`.toLowerCase()
+      if (!ownerText.includes(owner)) return false
+    }
+    if (group && !String(row.group || '').toLowerCase().includes(group)) return false
+    if (hermes) {
+      const hermesText = row.hermesAssignments
+        .map((item) => `${item.usage_name} ${item.username} ${item.instance_name} ${item.container_name} ${item.docker_host} ${item.platform_name}`)
+        .join(' ')
+        .toLowerCase()
+      if (!hermesText.includes(hermes)) return false
+    }
+    if (keyword) {
+      const text = `${row.nameText} ${row.keyText} ${row.id || ''}`.toLowerCase()
+      if (!text.includes(keyword)) return false
+    }
+    return true
+  })
+  const sortKey = KEY_SORT_FIELDS[keyAllSort.field]
+  if (sortKey) {
+    rows.sort((a, b) => (keyAllSort.dir === 1 ? a[sortKey] - b[sortKey] : b[sortKey] - a[sortKey]))
+  }
+  return rows
+})
+const keyFilteredUsageStats = computed(() => ({
+  todayQuota: keyAllFilteredRows.value.reduce((sum, row) => sum + row.todayQuota, 0),
+  yesterdayQuota: keyAllFilteredRows.value.reduce((sum, row) => sum + row.yesterdayQuota, 0),
+  sevenDayQuota: keyAllFilteredRows.value.reduce((sum, row) => sum + row.sevenDayQuota, 0),
+  rangeQuota: keyAllFilteredRows.value.reduce((sum, row) => sum + row.rangeQuota, 0),
+}))
+const keyAllTotalPages = computed(() =>
+  Math.max(1, Math.ceil((Number(keyAllFilteredRows.value.length) || 0) / keyAllPageSize.value)),
+)
+const keyAllRows = computed(() => {
+  const page = Math.min(Math.max(1, keyAllPage.value), keyAllTotalPages.value)
+  const start = (page - 1) * keyAllPageSize.value
+  return keyAllFilteredRows.value.slice(start, start + keyAllPageSize.value)
+})
+const keyAllRangeText = computed(() => {
+  const total = keyAllFilteredRows.value.length
+  if (!total) return '暂无 Key'
+  const page = Math.min(Math.max(1, keyAllPage.value), keyAllTotalPages.value)
+  const start = (page - 1) * keyAllPageSize.value + 1
+  const end = Math.min(total, page * keyAllPageSize.value)
+  return `${start}-${end} / ${formatNumber(total)}`
+})
+function keyStatusText(status) {
+  const map = { 1: '启用', 2: '禁用', 3: '过期', 4: '耗尽' }
+  return map[Number(status)] || '未知'
+}
+function keyStatusTone(status) {
+  const map = { 1: 'ok', 2: 'off', 3: 'warn', 4: 'danger' }
+  return map[Number(status)] || 'off'
+}
+// 耗尽但余额已充值：new-api 不会自动恢复状态，需要手动启用
+function keyStatusInfo(row) {
+  const status = Number(row.status)
+  if (status === 4 && !row.unlimited && row.remainQuota > 0) {
+    return {
+      text: '耗尽·未启用',
+      tone: 'warn',
+      hint: `余额已充值（${formatUsd(row.remainQuota)}）。new-api 耗尽后不会自动恢复状态，需在 new-api 管理后台手动启用，否则该 Key 仍会被拒绝`,
+    }
+  }
+  return { text: keyStatusText(status), tone: keyStatusTone(status), hint: '' }
+}
+function keyRemainText(row) {
+  return row.unlimited ? '无限额' : formatUsd(row.remainQuota)
+}
+function openKeyAll() {
+  keyAllPage.value = 1
+  keyAllOpen.value = true
+}
+function applyKeyAllFilters() {
+  keyAllPage.value = 1
+}
+function clearKeyAllFilters() {
+  keyAllFilters.keyword = ''
+  keyAllFilters.owner = ''
+  keyAllFilters.hermes = ''
+  keyAllFilters.binding = ''
+  keyAllFilters.usage = ''
+  keyAllFilters.status = ''
+  keyAllFilters.group = ''
+  keyAllFilters.startDate = shanghaiDateOffset(-6)
+  keyAllFilters.endDate = shanghaiDateOffset(0)
+  keyAllPage.value = 1
+  loadKeys()
+}
+function onKeyDateChange({ startDate, endDate }) {
+  keyAllFilters.startDate = startDate
+  keyAllFilters.endDate = endDate
+  applyKeyDateFilters()
+}
+function applyKeyDateFilters() {
+  if (keyAllFilters.startDate && keyAllFilters.endDate && keyAllFilters.startDate > keyAllFilters.endDate) {
+    keyAllFilters.endDate = keyAllFilters.startDate
+  }
+  keyAllPage.value = 1
+  loadKeys()
+}
+function changeKeyAllPage(delta) {
+  keyAllPage.value = Math.min(Math.max(1, keyAllPage.value + delta), keyAllTotalPages.value)
+}
+function changeKeyAllPageSize(event) {
+  keyAllPageSize.value = Number(event.target.value) || 50
+  keyAllPage.value = 1
+}
+function filterKeyOwner(row) {
+  keyAllFilters.owner = row.ownerName === '-' ? '' : row.ownerName
+  applyKeyAllFilters()
+}
+
+function hermesPrimary(row) {
+  return row.hermesAssignments[0] || null
+}
+
+function hermesUserText(row) {
+  const item = hermesPrimary(row)
+  return item?.usage_name || item?.username || (item?.user_id ? `用户 ${String(item.user_id).slice(0, 8)}` : '-')
+}
+
+function hermesInstanceText(row) {
+  const item = hermesPrimary(row)
+  if (!item) return '未绑定 Hermes'
+  return item.instance_name || item.container_name || '已绑定实例'
+}
+
+function keyBindingText(row) {
+  return row.hermesAssignments.length ? '已绑定' : '未绑定'
+}
+
 function pickUser(username) {
   if (isPersonalMode.value) return
   filters.setUsername(filters.username === username ? '' : username)
@@ -529,94 +819,6 @@ function riskFirstResponseText(row) {
   return formatDurationSeconds(logFirstResponseSeconds(row))
 }
 
-function riskScore(row) {
-  let score = 0
-  const amount = logAmount(row)
-  const latency = logDurationSeconds(row)
-  const firstResponse = logFirstResponseSeconds(row)
-  const tokens = logTotalTokens(row)
-  if (amount >= RISK_LIMIT.costHot) score += 4
-  else if (amount >= RISK_LIMIT.costWarm) score += 2
-  if (latency >= RISK_LIMIT.latencySlow) score += 3
-  else if (latency >= RISK_LIMIT.latencyWarn) score += 1
-  if (firstResponse >= RISK_LIMIT.firstResponseSlow) score += 2
-  else if (firstResponse >= RISK_LIMIT.firstResponseWarn) score += 1
-  if (tokens >= RISK_LIMIT.tokensHeavy) score += 3
-  else if (tokens >= RISK_LIMIT.tokensWarm) score += 1
-  return score
-}
-
-function riskTone(row) {
-  const score = riskScore(row)
-  if (score >= 5) return 'danger'
-  if (score >= 3) return 'warn'
-  return 'notice'
-}
-
-function riskBadges(row) {
-  const amount = logAmount(row)
-  const latency = logDurationSeconds(row)
-  const firstResponse = logFirstResponseSeconds(row)
-  const tokens = logTotalTokens(row)
-  const badges = []
-  if (amount >= RISK_LIMIT.costHot) {
-    badges.push({ key: 'cost-hot', label: '高消耗', value: formatUsd(row.quota, 4), tone: 'danger' })
-  } else if (amount >= RISK_LIMIT.costWarm) {
-    badges.push({ key: 'cost-warm', label: '消耗偏高', value: formatUsd(row.quota, 4), tone: 'warn' })
-  }
-  if (latency >= RISK_LIMIT.latencySlow) {
-    badges.push({ key: 'latency-slow', label: '慢响应', value: riskLatencyText(row), tone: 'danger' })
-  } else if (latency >= RISK_LIMIT.latencyWarn) {
-    badges.push({ key: 'latency-warn', label: '响应偏慢', value: riskLatencyText(row), tone: 'warn' })
-  }
-  if (firstResponse >= RISK_LIMIT.firstResponseSlow) {
-    badges.push({ key: 'first-response-slow', label: '首字慢', value: riskFirstResponseText(row), tone: 'danger' })
-  } else if (firstResponse >= RISK_LIMIT.firstResponseWarn) {
-    badges.push({ key: 'first-response-warn', label: '首字偏慢', value: riskFirstResponseText(row), tone: 'warn' })
-  }
-  if (tokens >= RISK_LIMIT.tokensHeavy) {
-    badges.push({ key: 'tokens-heavy', label: '大 Token', value: formatTokens(tokens), tone: 'info' })
-  } else if (tokens >= RISK_LIMIT.tokensWarm) {
-    badges.push({ key: 'tokens-warm', label: 'Token 偏高', value: formatTokens(tokens), tone: 'notice' })
-  }
-  return badges
-}
-
-const highRiskRows = computed(() =>
-  riskLogs.value
-    .map((row, idx) => ({ row, idx, score: riskScore(row) }))
-    .filter((item) => item.score > 0)
-    .sort((a, b) => b.score - a.score || (b.row.created_at || 0) - (a.row.created_at || 0) || a.idx - b.idx)
-    .slice(0, 6)
-    .map((item) => item.row),
-)
-
-const riskStats = computed(() => {
-  const stats = {
-    scanned: riskLogs.value.length,
-    flagged: 0,
-    costHot: 0,
-    latencySlow: 0,
-    tokensHeavy: 0,
-  }
-  for (const row of riskLogs.value) {
-    if (riskScore(row) > 0) stats.flagged += 1
-    if (logAmount(row) >= RISK_LIMIT.costHot) stats.costHot += 1
-    if (
-      logDurationSeconds(row) >= RISK_LIMIT.latencySlow ||
-      logFirstResponseSeconds(row) >= RISK_LIMIT.firstResponseSlow
-    ) stats.latencySlow += 1
-    if (logTotalTokens(row) >= RISK_LIMIT.tokensHeavy) stats.tokensHeavy += 1
-  }
-  return stats
-})
-
-const riskScanText = computed(() => {
-  if (!riskStats.value.scanned) return '当前筛选暂无可扫描记录'
-  if (!riskStats.value.flagged) return `最近 ${riskStats.value.scanned} 条未触发风险阈值`
-  return `最近 ${riskStats.value.scanned} 条中 ${riskStats.value.flagged} 条需要关注`
-})
-
 const historyTotalPages = computed(() =>
   Math.max(1, Math.ceil((Number(historyTotal.value) || 0) / historyPageSize.value)),
 )
@@ -708,6 +910,10 @@ function pickHistoryModel(model) {
 }
 
 watch(() => [filters.startTs, filters.endTs, effectiveUsername.value, filters.modelName], load)
+watch(() => keyMetric.value, () => {
+  keyAllPage.value = 1
+  if (!keyLoading.value) loadKeys()
+})
 watch(() => filters.modelName, (value) => {
   if (value !== modelDraft.value) modelDraft.value = value
 })
@@ -716,6 +922,7 @@ onMounted(async () => {
   if (!conn.loaded) await conn.load()
   if (isPersonalMode.value) filters.setUsername('')
   await usersStore.load(true) // 先加载用户名映射，再拉数据
+  loadKeys()
   load()
 })
 </script>
@@ -859,6 +1066,268 @@ onMounted(async () => {
       </div>
     </section>
 
+    <!-- Key 排名 -->
+    <section class="card panel key-panel">
+      <div class="panel-head key-head">
+        <div class="panel-title">
+          <h3>Key 排名与余额</h3>
+          <span class="panel-meta">{{ keyMetricLabel }} · {{ keyScopeText }}</span>
+        </div>
+        <div class="panel-actions">
+          <div class="rank-toggle">
+            <button :class="{ active: keyMetric === 'used' }" @click="keyMetric = 'used'">消耗</button>
+            <button :class="{ active: keyMetric === 'remain' }" @click="keyMetric = 'remain'">余额</button>
+            <button :class="{ active: keyMetric === 'recent' }" @click="keyMetric = 'recent'">最近</button>
+          </div>
+          <button class="btn btn-primary btn-sm" :disabled="keyLoading || !keyRows.length" @click="openKeyAll">
+            查看全部 Key
+          </button>
+          <button class="btn btn-sm" :disabled="keyLoading" @click="loadKeys({ refresh: true })">
+            {{ keyLoading ? '刷新中' : '刷新' }}
+          </button>
+        </div>
+      </div>
+      <div class="key-summary">
+        <div class="key-summary-item"><span>Key 总数</span><strong class="mono">{{ formatNumber(keyStats.total) }}</strong></div>
+        <div class="key-summary-item"><span>所属用户</span><strong class="mono">{{ formatNumber(keyStats.owners) }}</strong></div>
+        <div class="key-summary-item"><span>启用</span><strong class="mono">{{ formatNumber(keyStats.active) }}</strong></div>
+        <div class="key-summary-item"><span>无限额</span><strong class="mono">{{ formatNumber(keyStats.unlimited) }}</strong></div>
+        <div class="key-summary-item"><span>累计消耗</span><strong class="mono">{{ formatUsd(keyStats.usedQuota) }}</strong></div>
+        <div class="key-summary-item"><span>有限余额</span><strong class="mono">{{ formatUsd(keyStats.remainQuota) }}</strong></div>
+        <div class="key-summary-item"><span>已绑定 Hermes</span><strong class="mono">{{ formatNumber(keyStats.boundKeys) }}</strong></div>
+        <div class="key-summary-item"><span>使用容器</span><strong class="mono">{{ formatNumber(keyStats.containers) }}</strong></div>
+      </div>
+      <div class="key-period-summary">
+        <div><span>今天消耗</span><strong class="mono">{{ formatUsd(keyStats.todayQuota) }}</strong></div>
+        <div><span>昨天消耗</span><strong class="mono">{{ formatUsd(keyStats.yesterdayQuota) }}</strong></div>
+        <div><span>近 7 天消耗</span><strong class="mono">{{ formatUsd(keyStats.sevenDayQuota) }}</strong></div>
+      </div>
+      <div v-if="keyWarning" class="key-warning">{{ keyWarning }}</div>
+      <div v-for="warning in keyHermesWarnings" :key="warning" class="key-warning">{{ warning }}</div>
+      <div v-if="keyErr" class="key-error">{{ keyErr }}</div>
+      <div class="table-scroll key-table">
+        <table class="log-table">
+          <thead>
+            <tr>
+              <th>排名</th><th>所属用户</th><th>Key</th><th>Hermes 使用</th><th>Docker / 容器</th><th>状态</th><th>分组</th>
+              <th class="r">余额</th><th class="r">累计消耗</th><th class="r">最近使用</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="keyLoading"><td colspan="10" class="state">加载中…</td></tr>
+            <tr v-else-if="!keyRankRows.length"><td colspan="10" class="state">暂无 Key 数据</td></tr>
+            <tr v-for="(row, i) in keyRankRows" v-else :key="row.id || row.keyText">
+              <td>
+                <span class="key-rank-no" :class="`medal-${i + 1}`">
+                  <AppIcon v-if="i < 3" name="medal" :size="15" />
+                  <template v-else>{{ i + 1 }}</template>
+                </span>
+              </td>
+              <td>
+                <div class="key-owner-cell">
+                  <strong>{{ row.ownerName }}</strong>
+                  <span v-if="row.ownerSub">{{ row.ownerSub }}</span>
+                </div>
+              </td>
+              <td>
+                <div class="key-name-cell" :title="`${row.nameText}\n${row.keyText}`">
+                  <strong>{{ row.nameText }}</strong>
+                  <span class="mono">{{ row.keyText }}</span>
+                </div>
+              </td>
+              <td>
+                <div class="key-hermes-cell" :title="row.hermesAssignments.map((item) => `${item.username || '-'} · ${item.instance_name || '-'} · ${item.container_name || '-'}`).join('\n')">
+                  <strong>{{ hermesUserText(row) }}</strong>
+                  <span>{{ hermesInstanceText(row) }}<template v-if="row.hermesAssignments.length > 1"> +{{ row.hermesAssignments.length - 1 }}</template></span>
+                </div>
+              </td>
+              <td>
+                <div v-if="hermesPrimary(row)" class="key-hermes-cell">
+                  <strong class="mono">{{ hermesPrimary(row).docker_host }}</strong>
+                  <span class="mono">{{ hermesPrimary(row).container_name || '-' }}</span>
+                </div>
+                <span v-else>-</span>
+              </td>
+              <td><span class="key-status" :class="`tone-${keyStatusInfo(row).tone}`" :title="keyStatusInfo(row).hint || undefined">{{ keyStatusInfo(row).text }}</span></td>
+              <td><span class="badge badge-count key-group">{{ row.group || '-' }}</span></td>
+              <td class="r mono">{{ keyRemainText(row) }}</td>
+              <td class="r mono">{{ formatUsd(row.usedQuota) }}</td>
+              <td class="r mono nowrap">{{ formatDateTime(row.accessedAt) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-if="keyRows.length" class="key-table-foot">
+        <span>{{ keyPreviewText }}</span>
+        <button type="button" class="table-link" @click="openKeyAll">打开完整列表</button>
+      </div>
+    </section>
+
+    <!-- 全部 Key 弹窗 -->
+    <transition name="fade">
+      <div v-if="keyAllOpen" class="modal-mask" @click.self="keyAllOpen = false">
+        <div class="key-all-modal card">
+          <div class="modal-head">
+            <h3>全部用户 Key · {{ keyScopeText }}</h3>
+            <span class="history-count">{{ keyAllRangeText }}</span>
+            <button class="icon-btn" title="关闭" @click="keyAllOpen = false">✕</button>
+          </div>
+
+          <div class="key-all-filters">
+            <input
+              v-model.trim="keyAllFilters.keyword"
+              class="input"
+              placeholder="Key 名称 / 掩码"
+              @input="applyKeyAllFilters"
+              @keyup.enter="applyKeyAllFilters"
+            />
+            <input
+              v-model.trim="keyAllFilters.owner"
+              class="input"
+              placeholder="所属用户"
+              @input="applyKeyAllFilters"
+              @keyup.enter="applyKeyAllFilters"
+            />
+            <input
+              v-model.trim="keyAllFilters.hermes"
+              class="input"
+              placeholder="使用人 / 实例 / 容器 / 主机"
+              @input="applyKeyAllFilters"
+              @keyup.enter="applyKeyAllFilters"
+            />
+            <select v-model="keyAllFilters.binding" class="select" @change="applyKeyAllFilters">
+              <option value="">全部绑定状态</option>
+              <option value="bound">已绑定 Hermes</option>
+              <option value="unbound">未绑定 Hermes</option>
+            </select>
+            <select v-model="keyAllFilters.status" class="select" @change="applyKeyAllFilters">
+              <option value="">全部状态</option>
+              <option value="1">启用</option>
+              <option value="2">禁用</option>
+              <option value="3">过期</option>
+              <option value="4">耗尽</option>
+            </select>
+            <input
+              v-model.trim="keyAllFilters.group"
+              class="input"
+              placeholder="分组"
+              @input="applyKeyAllFilters"
+              @keyup.enter="applyKeyAllFilters"
+            />
+            <DateRangeBox
+              :start-date="keyAllFilters.startDate"
+              :end-date="keyAllFilters.endDate"
+              @change="onKeyDateChange"
+            />
+            <select v-model="keyAllFilters.usage" class="select" @change="applyKeyAllFilters">
+              <option value="">全部区间调用</option>
+              <option value="used">区间有消耗</option>
+              <option value="unused">区间无消耗</option>
+            </select>
+            <button class="btn btn-sm" :disabled="keyLoading" @click="loadKeys({ refresh: true })">
+              {{ keyLoading ? '刷新中' : '刷新' }}
+            </button>
+            <button class="btn btn-sm" :disabled="keyLoading" @click="clearKeyAllFilters">清空</button>
+          </div>
+
+          <div v-if="keyWarning" class="key-warning key-all-alert">{{ keyWarning }}</div>
+          <div v-if="keyErr" class="key-error key-all-alert">{{ keyErr }}</div>
+
+          <div class="key-range-summary">
+            <span>{{ keyRangeLabel }}</span>
+            <strong class="mono">区间消耗 {{ formatUsd(keyFilteredUsageStats.rangeQuota) }}</strong>
+            <span>今天 {{ formatUsd(keyFilteredUsageStats.todayQuota) }}</span>
+            <span>昨天 {{ formatUsd(keyFilteredUsageStats.yesterdayQuota) }}</span>
+            <span>近 7 天 {{ formatUsd(keyFilteredUsageStats.sevenDayQuota) }}</span>
+          </div>
+
+          <div class="key-all-table table-scroll">
+            <table class="log-table">
+              <thead>
+                <tr>
+                  <th>排名</th><th>所属用户</th><th>Key</th><th>绑定状态</th><th>Hermes 使用</th><th>Docker / 容器</th><th>状态</th><th>分组</th>
+                  <th class="r">余额</th>
+                  <th class="r"><button type="button" class="th-sort" :class="{ active: keyAllSort.field === 'today' }" title="按今天消耗排序" @click="toggleKeyAllSort('today')">今天<span class="sort-ind">{{ keySortArrow('today') }}</span></button></th>
+                  <th class="r"><button type="button" class="th-sort" :class="{ active: keyAllSort.field === 'yesterday' }" title="按昨天消耗排序" @click="toggleKeyAllSort('yesterday')">昨天<span class="sort-ind">{{ keySortArrow('yesterday') }}</span></button></th>
+                  <th class="r"><button type="button" class="th-sort" :class="{ active: keyAllSort.field === '7d' }" title="按近 7 天消耗排序" @click="toggleKeyAllSort('7d')">近 7 天<span class="sort-ind">{{ keySortArrow('7d') }}</span></button></th>
+                  <th class="r"><button type="button" class="th-sort" :class="{ active: keyAllSort.field === 'range' }" title="按所选区间消耗排序" @click="toggleKeyAllSort('range')">所选区间<span class="sort-ind">{{ keySortArrow('range') }}</span></button></th>
+                  <th class="r"><button type="button" class="th-sort" :class="{ active: keyAllSort.field === 'used' }" title="按累计消耗排序" @click="toggleKeyAllSort('used')">累计消耗<span class="sort-ind">{{ keySortArrow('used') }}</span></button></th><th class="r">最近使用</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="keyLoading"><td colspan="15" class="state">加载中…</td></tr>
+                <tr v-else-if="!keyAllRows.length"><td colspan="15" class="state">暂无匹配 Key</td></tr>
+                <tr v-for="(row, i) in keyAllRows" v-else :key="`all-${row.id || row.keyText}`">
+                  <td>
+                    <span class="key-rank-no" :class="`medal-${(keyAllPage - 1) * keyAllPageSize + i + 1}`">
+                      {{ (keyAllPage - 1) * keyAllPageSize + i + 1 }}
+                    </span>
+                  </td>
+                  <td>
+                    <button type="button" class="key-owner-cell key-owner-button" @click="filterKeyOwner(row)">
+                      <strong>{{ row.ownerName }}</strong>
+                      <span v-if="row.ownerSub">{{ row.ownerSub }}</span>
+                    </button>
+                  </td>
+                  <td>
+                    <div class="key-name-cell" :title="`${row.nameText}\n${row.keyText}`">
+                      <strong>{{ row.nameText }}</strong>
+                      <span class="mono">{{ row.keyText }}</span>
+                    </div>
+                  </td>
+                  <td>
+                    <span class="key-status" :class="row.hermesAssignments.length ? 'tone-ok' : 'tone-off'">
+                      {{ keyBindingText(row) }}
+                    </span>
+                  </td>
+                  <td>
+                    <div class="key-hermes-cell" :title="row.hermesAssignments.map((item) => `${item.username || '-'} · ${item.instance_name || '-'} · ${item.container_name || '-'}`).join('\n')">
+                      <strong>{{ hermesUserText(row) }}</strong>
+                      <span>{{ hermesInstanceText(row) }}<template v-if="row.hermesAssignments.length > 1"> +{{ row.hermesAssignments.length - 1 }}</template></span>
+                    </div>
+                  </td>
+                  <td>
+                    <div v-if="hermesPrimary(row)" class="key-hermes-cell">
+                      <strong class="mono">{{ hermesPrimary(row).docker_host }}</strong>
+                      <span class="mono">{{ hermesPrimary(row).container_name || '-' }}</span>
+                    </div>
+                    <span v-else>-</span>
+                  </td>
+                  <td><span class="key-status" :class="`tone-${keyStatusInfo(row).tone}`" :title="keyStatusInfo(row).hint || undefined">{{ keyStatusInfo(row).text }}</span></td>
+                  <td><span class="badge badge-count key-group">{{ row.group || '-' }}</span></td>
+                  <td class="r mono">{{ keyRemainText(row) }}</td>
+                  <td class="r mono key-usage-value">{{ formatUsd(row.todayQuota) }}</td>
+                  <td class="r mono key-usage-value">{{ formatUsd(row.yesterdayQuota) }}</td>
+                  <td class="r mono key-usage-value">{{ formatUsd(row.sevenDayQuota) }}</td>
+                  <td class="r mono key-usage-value key-range-value">{{ formatUsd(row.rangeQuota) }}</td>
+                  <td class="r mono">{{ formatUsd(row.usedQuota) }}</td>
+                  <td class="r mono nowrap">{{ formatDateTime(row.accessedAt) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="history-footer">
+            <div class="page-size">
+              每页
+              <select class="select" :value="keyAllPageSize" @change="changeKeyAllPageSize">
+                <option value="30">30</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+                <option value="200">200</option>
+              </select>
+              条
+            </div>
+            <div class="pager">
+              <button class="btn btn-sm" :disabled="keyLoading || keyAllPage <= 1" @click="changeKeyAllPage(-1)">上一页</button>
+              <span class="mono">{{ keyAllPage }} / {{ keyAllTotalPages }}</span>
+              <button class="btn btn-sm" :disabled="keyLoading || keyAllPage >= keyAllTotalPages" @click="changeKeyAllPage(1)">下一页</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </transition>
+
     <!-- 模型调用占比（独立 card，横向条形图） -->
     <section class="card panel">
         <div class="panel-head">
@@ -867,56 +1336,6 @@ onMounted(async () => {
       </div>
       <div v-if="!modelRank.length" class="empty">暂无数据</div>
       <ChartBase v-else :option="modelBarOption" :height="modelBarHeight" />
-    </section>
-
-    <!-- 异常/高风险调用 -->
-    <section class="card panel risk-panel">
-      <div class="panel-head risk-head">
-        <div class="panel-title">
-          <h3>异常/高风险调用</h3>
-          <span class="panel-meta">{{ riskScanText }}</span>
-        </div>
-        <div class="risk-counters">
-          <span><b>{{ riskStats.costHot }}</b> 高消耗</span>
-          <span><b>{{ riskStats.latencySlow }}</b> 慢响应</span>
-          <span><b>{{ riskStats.tokensHeavy }}</b> 大 Token</span>
-        </div>
-      </div>
-      <div v-if="loading && !riskLogs.length" class="risk-empty">
-        <AppIcon name="alert" :size="20" />
-        <strong>风险扫描中</strong>
-        <span>正在读取当前筛选下的最近调用。</span>
-      </div>
-      <div v-else-if="!highRiskRows.length" class="risk-empty">
-        <AppIcon name="alert" :size="20" />
-        <strong>最近调用未触发风险阈值</strong>
-        <span>高消耗、慢响应和大 Token 暂无明显异常。</span>
-      </div>
-      <div v-else class="risk-list">
-        <div v-for="row in highRiskRows" :key="row.id" class="risk-row" :class="`risk-${riskTone(row)}`">
-          <div class="risk-time mono">{{ formatDateTime(row.created_at) }}</div>
-          <div class="risk-tags">
-            <span v-for="badge in riskBadges(row)" :key="badge.key" class="risk-badge" :class="`tone-${badge.tone}`">
-              {{ badge.label }} <em>{{ badge.value }}</em>
-            </span>
-          </div>
-          <div class="risk-subject">
-            <button class="table-link" :class="{ active: logUser(row) === selectedUser }" :disabled="isPersonalMode" @click="pickLogUser(row)">
-              {{ logUser(row) }}
-            </button>
-            <button class="model-chip" :class="{ active: row.model_name === filters.modelName }" @click="pickLogModel(row.model_name)">
-              {{ row.model_name || '-' }}
-            </button>
-          </div>
-          <div class="risk-metrics">
-            <span><b class="mono">{{ formatUsd(row.quota, 4) }}</b><em>消耗</em></span>
-            <span><b class="mono">{{ riskLatencyText(row) }}</b><em>用时</em></span>
-            <span><b class="mono">{{ riskFirstResponseText(row) }}</b><em>首字</em></span>
-            <span><b class="mono">{{ formatTokens(logTotalTokens(row)) }}</b><em>Tokens</em></span>
-          </div>
-          <span class="badge badge-count channel-badge risk-channel">{{ channelText(row) }}</span>
-        </div>
-      </div>
     </section>
 
     <!-- 最近日志 -->
@@ -1613,6 +2032,310 @@ onMounted(async () => {
   text-align: right;
   color: var(--text-secondary);
 }
+.key-panel {
+  overflow: hidden;
+}
+.key-head {
+  align-items: center;
+}
+.key-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.key-summary-item {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-quinary);
+}
+.key-summary-item span {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.key-summary-item strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+  font-size: 15px;
+  line-height: 1.2;
+}
+.key-period-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: -2px 0 12px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-quinary);
+}
+.key-period-summary > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 14px;
+}
+.key-period-summary > div + div {
+  border-left: 1px solid var(--border-color);
+}
+.key-period-summary span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.key-period-summary strong {
+  color: var(--text-primary);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.key-error {
+  margin-bottom: 12px;
+  color: var(--error-color);
+  background: var(--bg-error-light);
+  border: 1px solid var(--failure-badge-border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.key-warning {
+  margin-bottom: 12px;
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.key-table {
+  max-height: 360px;
+}
+.key-table-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 2px 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.key-table-foot .table-link {
+  color: var(--primary-active);
+  white-space: nowrap;
+}
+.key-table .log-table th:first-child,
+.key-table .log-table td:first-child {
+  width: 64px;
+  padding-left: 12px;
+}
+.key-table .log-table th:last-child,
+.key-table .log-table td:last-child {
+  padding-right: 12px;
+}
+.key-rank-no {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  color: var(--text-tertiary);
+  background: var(--bg-tertiary);
+  font-size: 12px;
+}
+.key-rank-no.medal-1 {
+  color: #f5b50a;
+  background: rgba(245, 181, 10, 0.12);
+}
+.key-rank-no.medal-2 {
+  color: #9ca3af;
+  background: rgba(156, 163, 175, 0.14);
+}
+.key-rank-no.medal-3 {
+  color: #c77b3b;
+  background: rgba(199, 123, 59, 0.13);
+}
+.key-name-cell {
+  display: grid;
+  gap: 2px;
+  min-width: 220px;
+  max-width: 340px;
+}
+.key-hermes-cell {
+  display: grid;
+  gap: 2px;
+  min-width: 150px;
+  max-width: 230px;
+}
+.key-owner-cell {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.key-name-cell strong,
+.key-hermes-cell strong,
+.key-hermes-cell span,
+.key-owner-cell strong,
+.key-owner-cell span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.key-name-cell strong,
+.key-hermes-cell strong,
+.key-owner-cell strong {
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.key-name-cell span,
+.key-hermes-cell span,
+.key-owner-cell span {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.key-name-cell strong,
+.key-name-cell span {
+  overflow: visible;
+  text-overflow: clip;
+}
+.key-name-cell strong {
+  white-space: normal;
+  word-break: break-all;
+}
+.key-name-cell span {
+  white-space: nowrap;
+}
+.key-status {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.key-status.tone-ok {
+  color: var(--success-color);
+  background: var(--success-badge-bg);
+}
+.key-status.tone-off {
+  color: var(--text-tertiary);
+  background: var(--bg-tertiary);
+}
+.key-status.tone-warn {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.12);
+}
+.key-status.tone-danger {
+  color: var(--error-color);
+  background: var(--bg-error-light);
+}
+.key-group {
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.key-all-modal {
+  width: min(1500px, calc(100vw - 48px));
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--floating-shadow);
+}
+.key-all-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(140px, 1fr)) auto auto;
+  gap: 10px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-quinary);
+}
+.th-sort {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.th-sort:hover {
+  color: var(--text-primary);
+}
+.th-sort.active {
+  color: var(--primary-active);
+}
+.sort-ind {
+  font-size: 10px;
+  color: var(--text-tertiary);
+}
+.th-sort.active .sort-ind {
+  color: var(--primary-active);
+}
+.key-range-summary {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-height: 42px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+.key-range-summary strong {
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.key-usage-value {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.key-range-value {
+  color: var(--primary-active);
+  font-weight: 600;
+}
+.key-all-alert {
+  margin: 12px 18px 0;
+}
+.key-all-table {
+  flex: 1;
+  max-height: none;
+  min-height: 320px;
+  border-bottom: 1px solid var(--border-color);
+}
+.key-all-table .log-table th:first-child,
+.key-all-table .log-table td:first-child {
+  padding-left: 18px;
+}
+.key-all-table .log-table th:last-child,
+.key-all-table .log-table td:last-child {
+  padding-right: 18px;
+}
+.key-all-table .key-rank-no {
+  width: auto;
+  min-width: 34px;
+  padding: 0 8px;
+}
+.key-owner-button {
+  width: 100%;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+}
+.key-owner-button:hover strong {
+  color: var(--primary-active);
+}
 .panel-title {
   display: flex;
   align-items: baseline;
@@ -1621,173 +2344,6 @@ onMounted(async () => {
 }
 .panel-title h3 {
   flex-shrink: 0;
-}
-.risk-panel {
-  padding-bottom: 14px;
-}
-.risk-head {
-  align-items: center;
-  gap: 12px;
-}
-.risk-counters {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.risk-counters span {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: 999px;
-  background: var(--bg-tertiary);
-  color: var(--text-secondary);
-  font-size: 12px;
-  white-space: nowrap;
-}
-.risk-counters b {
-  color: var(--text-primary);
-  font-size: 13px;
-}
-.risk-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.risk-row {
-  display: grid;
-  grid-template-columns: 150px minmax(190px, 1fr) minmax(230px, 1.05fr) minmax(280px, 0.95fr) auto;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-color);
-  border-left-width: 3px;
-  border-radius: var(--radius-md);
-  background: var(--bg-quinary);
-}
-.risk-row.risk-danger {
-  border-left-color: var(--error-color);
-  background: color-mix(in srgb, var(--error-color) 7%, var(--bg-quinary));
-}
-.risk-row.risk-warn {
-  border-left-color: var(--warning-color);
-  background: color-mix(in srgb, var(--warning-color) 7%, var(--bg-quinary));
-}
-.risk-row.risk-notice {
-  border-left-color: #3b82f6;
-}
-.risk-time {
-  color: var(--text-tertiary);
-  font-size: 12px;
-  white-space: nowrap;
-}
-.risk-tags {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-.risk-badge {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  max-width: 100%;
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: 12px;
-  white-space: nowrap;
-}
-.risk-badge em {
-  color: var(--text-primary);
-  font-style: normal;
-  font-variant-numeric: tabular-nums;
-}
-.risk-badge.tone-danger {
-  color: var(--failure-badge-text);
-  border-color: var(--failure-badge-border);
-  background: var(--failure-badge-bg);
-}
-.risk-badge.tone-warn {
-  color: #b45309;
-  border-color: rgba(245, 158, 11, 0.35);
-  background: rgba(245, 158, 11, 0.12);
-}
-.risk-badge.tone-info {
-  color: #1d4ed8;
-  border-color: rgba(59, 130, 246, 0.32);
-  background: rgba(59, 130, 246, 0.11);
-}
-.risk-badge.tone-notice {
-  color: var(--primary-active);
-  border-color: var(--border-primary);
-  background: var(--primary-soft);
-}
-.risk-subject {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.risk-subject .table-link {
-  flex: 0 1 94px;
-}
-.risk-subject .model-chip {
-  flex: 1 1 auto;
-  max-width: 210px;
-}
-.risk-metrics {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  min-width: 0;
-}
-.risk-metrics span {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  text-align: right;
-}
-.risk-metrics b {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-primary);
-  font-size: 12px;
-}
-.risk-metrics em {
-  color: var(--text-tertiary);
-  font-size: 11px;
-  font-style: normal;
-}
-.risk-channel {
-  justify-self: end;
-}
-.risk-empty {
-  min-height: 108px;
-  display: grid;
-  place-items: center;
-  align-content: center;
-  gap: 6px;
-  color: var(--text-tertiary);
-  text-align: center;
-}
-.risk-empty svg {
-  color: var(--warning-color);
-}
-.risk-empty strong {
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-.risk-empty span {
-  font-size: 12px;
 }
 .log-panel {
   padding-bottom: 10px;
@@ -1849,7 +2405,6 @@ onMounted(async () => {
   padding: 0;
 }
 .table-link {
-  max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1951,16 +2506,8 @@ onMounted(async () => {
   padding: 30px 0;
 }
 @media (max-width: 1200px) {
-  .risk-row {
-    grid-template-columns: 140px minmax(160px, 1fr) minmax(210px, 1fr);
-  }
-  .risk-metrics {
-    grid-column: 2 / 4;
-  }
-  .risk-channel {
-    grid-column: 1;
-    grid-row: 2;
-    justify-self: start;
+  .key-summary {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 @media (max-width: 900px) {
@@ -1984,32 +2531,24 @@ onMounted(async () => {
   .grid-2 {
     grid-template-columns: 1fr;
   }
-  .risk-head,
+  .key-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .panel-title {
     align-items: flex-start;
     flex-direction: column;
     gap: 6px;
   }
-  .risk-counters {
-    justify-content: flex-start;
-  }
-  .risk-row {
-    grid-template-columns: 132px minmax(0, 1fr);
-  }
-  .risk-tags,
-  .risk-subject,
-  .risk-metrics,
-  .risk-channel {
-    grid-column: 2;
-  }
-  .risk-channel {
-    grid-row: auto;
-    justify-self: start;
-  }
   .history-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .key-all-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .history-filters .btn {
+    width: 100%;
+  }
+  .key-all-filters .btn {
     width: 100%;
   }
 }
@@ -2037,25 +2576,32 @@ onMounted(async () => {
   .filter-chip {
     max-width: 100%;
   }
-  .risk-row {
+  .key-summary {
     grid-template-columns: 1fr;
-    gap: 8px;
   }
-  .risk-time,
-  .risk-tags,
-  .risk-subject,
-  .risk-metrics,
-  .risk-channel {
-    grid-column: auto;
+  .key-period-summary {
+    grid-template-columns: 1fr;
   }
-  .risk-metrics span {
-    text-align: left;
+  .key-period-summary > div + div {
+    border-top: 1px solid var(--border-color);
+    border-left: none;
+  }
+  .key-head .panel-actions {
+    width: 100%;
+    justify-content: space-between;
   }
   .history-modal {
     width: calc(100vw - 24px);
     max-height: 88vh;
   }
+  .key-all-modal {
+    width: calc(100vw - 24px);
+    max-height: 88vh;
+  }
   .history-filters {
+    grid-template-columns: 1fr;
+  }
+  .key-all-filters {
     grid-template-columns: 1fr;
   }
   .history-footer {
